@@ -1,0 +1,17 @@
+# Hosyond / LCDwiki 4.3" 800x480 (ES3C43P), on top of sdkconfig.defaults and sdkconfig.defaults.esp32s3:
+#   idf.py -B build_hosyond43 -D SDKCONFIG=build_hosyond43/sdkconfig \
+#          -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.hosyond43" build
+CONFIG_OCM_BOARD_HOSYOND_43=y
+# GPIO19/20 (native USB) are the touch bus: console on UART0 (the CH340) only
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+# Steady picture: the frame buffer is in PSRAM, which shares its bus with the flash. Code runs from PSRAM (about 3 MB), so
+# flash reads and writes no longer hold up the display's refill interrupt; wider cache lines make each refill faster.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+# LVGL's heap in PSRAM (lv_*_core in main/hosyond43_display.c): 64 KB of internal RAM back
+CONFIG_LV_USE_CUSTOM_MALLOC=y
+CONFIG_LV_FONT_MONTSERRAT_20=y
+CONFIG_LV_FONT_MONTSERRAT_28=y
+CONFIG_LV_FONT_MONTSERRAT_48=y
+CONFIG_LV_FONT_DEFAULT_MONTSERRAT_16=y

@@ -32,8 +32,12 @@ if(ocm_target STREQUAL "esp32s31")
     list(APPEND ocm_board_reqs espcoredump)                       # the reset history names the crash in the core dump (2.1.1)
     set(ocm_ml_dir "${CMAKE_CURRENT_LIST_DIR}/../ml/onboard_s31")   # CarMind E.V (ev/) and R.E.V (rev/) re-quantized for the S31
 else()
-    set(ocm_board_srcs "display.c")
-    set(ocm_board_reqs perfmon)                                      # Xtensa PMU (cpu_monitor.c)
+    if(CONFIG_OCM_BOARD_HOSYOND_43)                                  # 4.3" 800x480 RGB panel with touch
+        set(ocm_board_srcs "hosyond43_display.c" "h43_font_110.c")
+    else()
+        set(ocm_board_srcs "display.c")
+    endif()
+    set(ocm_board_reqs perfmon esp_driver_i2c esp_driver_sdspi)                                      # Xtensa PMU (cpu_monitor.c)
     set(ocm_ml_dir "${CMAKE_CURRENT_LIST_DIR}/../ml/onboard")
 endif()
 set(ocm_pair_srcs "")
@@ -113,6 +117,10 @@ if(CONFIG_CARMIND_ML_ENABLE)
         configure_file("${ocm_ml_dir}/rev/onboard.espdl" "${build_dir}/onboard_rev.espdl" COPYONLY)
         target_add_aligned_binary_data(${COMPONENT_LIB} "${build_dir}/onboard_rev.espdl" BINARY)
     endif()
+endif()
+if(CONFIG_OCM_BENCH)                                                # Hosyond 4.3: the display glitch counter
+    target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_lcd_rgb_panel_register_event_callbacks"
+                        "-Wl,--wrap=gdma_register_tx_event_callbacks")
 endif()
 # Stack analysis (off by default): per-function frames and the call graph for tools/stack_check.py
 if(CONFIG_OCM_STACK_USAGE)

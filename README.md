@@ -250,6 +250,7 @@ The app in [desktop/](desktop/README.md) runs on Windows, macOS and Linux. Over 
 ## Hardware
 
 - Board: Waveshare ESP32-S3-LCD-1.47B (the pin map in `main/board.h` matches it).
+- Or the Hosyond / LCDwiki 4.3" 800x480 touch board (ES3C43P), with its own build: see [README-HOSYOND43.md](README-HOSYOND43.md).
 - Or the Espressif ESP-Mosaico V1.2 (ESP32-S31) with the OpenCarMind EdgeOS 2.0.0 build (called mossREV up to 1.2.0). It needs no SD card: see [docs/MOSAICO.md](docs/MOSAICO.md#the-hardware).
 - Adapter: a Bluetooth LE adapter that speaks ELM327 commands (see below). Classic Bluetooth adapters will not work, because the S3 has no classic radio.
 - A FAT-formatted SD card.

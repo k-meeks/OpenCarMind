@@ -1,7 +1,7 @@
 #include "board.h"
 #include "status_led.h"
-#if BOARD_MOSAICO
-/* The ESP-Mosaico has no RGB LED: the LED language is on the screen instead. */
+#if BOARD_MOSAICO || BOARD_HOSYOND_43
+/* The ESP-Mosaico and the Hosyond 4.3 have no RGB LED: the LED language is on the screen instead. */
 void status_led_init(void) {}
 void status_led_set(uint8_t r, uint8_t g, uint8_t b) { (void)r; (void)g; (void)b; }
 void status_led_off_for_sleep(void) {}

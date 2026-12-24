@@ -28,6 +28,10 @@ void log_move_start(void);
 #include "esp_system.h"
 #include "sdmmc_cmd.h"
 #include "driver/sdmmc_host.h"
+#if BOARD_SD_SPI
+#include "driver/sdspi_host.h"
+#include "driver/spi_master.h"
+#endif
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "cJSON.h"
@@ -552,6 +556,20 @@ esp_err_t sdlog_init(void)
         .max_files = 8,
         .allocation_unit_size = 16 * 1024,
     };
+#if BOARD_SD_SPI
+    spi_bus_config_t bus = { .mosi_io_num = BOARD_SD_MOSI, .miso_io_num = BOARD_SD_MISO, .sclk_io_num = BOARD_SD_CLK,
+                             .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = 16 * 1024 };
+    esp_err_t err = spi_bus_initialize(BOARD_SD_SPI_HOST, &bus, SPI_DMA_CH_AUTO);
+    if (err == ESP_OK) {
+        gpio_set_pull_mode(BOARD_SD_MISO, GPIO_PULLUP_ONLY);
+        sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+        host.slot = BOARD_SD_SPI_HOST;
+        sdspi_device_config_t dev = SDSPI_DEVICE_CONFIG_DEFAULT();
+        dev.gpio_cs = BOARD_SD_CS;
+        dev.host_id = BOARD_SD_SPI_HOST;
+        err = esp_vfs_fat_sdspi_mount(CONFIG_SDLOG_MOUNT_POINT, &host, &dev, &mount_config, &s_card);
+    }
+#else
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
@@ -565,6 +583,7 @@ esp_err_t sdlog_init(void)
     slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
 
     esp_err_t err = esp_vfs_fat_sdmmc_mount(CONFIG_SDLOG_MOUNT_POINT, &host, &slot, &mount_config, &s_card);
+#endif
 #else
     /* The wear-levelled FAT on "storage". Torn FAT copies are repaired before FatFs mounts. The partition is formatted
        only when it is blank (first use): a volume that holds data but does not mount stays untouched, so the logs can

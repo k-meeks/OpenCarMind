@@ -1,6 +1,7 @@
 /* Board pin maps, chosen by the build target:
  *   esp32s3   Waveshare ESP32-S3-LCD-1.47B (ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM), the car board.
  *             Source: https://www.waveshare.com/wiki/ESP32-S3-LCD-1.47B and the espp BSP header.
+ *             With CONFIG_OCM_BOARD_HOSYOND_43: Hosyond 4.3" ES3C43P (sdkconfig.hosyond43).
  *   esp32s31  Espressif ESP-Mosaico V1.2 (ESP32-S31NRV16, 32 MB in-package PSRAM: esp_psram_get_size() 33,554,432 B, the guide says 16 MB; 16 MB GD25Q128 NOR flash; 128 MB SPI NAND).
  *             Source: ESP-Mosaico V1.2 user guide, "Pin allocation" and component tables,
  *             https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp-mosaico/user_guide.html
@@ -43,6 +44,36 @@
 #define BOARD_RGB_LED        GPIO_NUM_NC     /* no RGB LED on the Mosaico */
 /* no micro-SD slot: the log goes to a FAT partition ("storage") in the 16 MB NOR flash, mounted where the card was */
 #define BOARD_HAS_SD         0
+
+#elif CONFIG_OCM_BOARD_HOSYOND_43
+/* Hosyond / LCDwiki ES3C43P: ESP32-S3 N16R8, 4.3" 800x480 RGB panel (ST7282E), GT911 touch, micro-SD on SPI, CH340 USB.
+ * Checked on the board with tools/bringup_hosyond43. The LCDwiki table prints red bit 0 as GPIO42 (that is PCLK): it is 45.
+ * GPIO19/20, the chip's own USB pins, carry the touch bus here, so the USB Serial/JTAG driver must stay off. */
+#define BOARD_MOSAICO        0
+#define BOARD_HOSYOND_43     1
+#define BOARD_LCD_H_RES      800
+#define BOARD_LCD_V_RES      480
+#define BOARD_LCD_PCLK_HZ    (16 * 1000 * 1000)
+#define BOARD_LCD_HSYNC      GPIO_NUM_39
+#define BOARD_LCD_VSYNC      GPIO_NUM_41
+#define BOARD_LCD_DE         GPIO_NUM_40
+#define BOARD_LCD_PCLK       GPIO_NUM_42
+#define BOARD_LCD_DATA       { 8, 3, 46, 9, 1,   5, 6, 7, 15, 16, 4,   45, 48, 47, 21, 14 }   /* B0-4, G0-5, R0-4 */
+#define BOARD_LCD_BL         GPIO_NUM_2
+#define BOARD_I2C_PORT       0
+#define BOARD_I2C_SDA        GPIO_NUM_19
+#define BOARD_I2C_SCL        GPIO_NUM_20
+#define BOARD_TOUCH_RST      GPIO_NUM_38
+#define BOARD_TOUCH_ADDR     0x5D
+#define BOARD_HAS_SD         1
+#define BOARD_SD_SPI         1               /* 1-bit SPI instead of the 4-bit SDMMC bus */
+#define BOARD_SD_SPI_HOST    SPI2_HOST
+#define BOARD_SD_CLK         GPIO_NUM_12
+#define BOARD_SD_MOSI        GPIO_NUM_11
+#define BOARD_SD_MISO        GPIO_NUM_13
+#define BOARD_SD_CS          GPIO_NUM_10
+#define BOARD_RGB_LED        GPIO_NUM_NC     /* no RGB LED */
+#define BOARD_BUTTON         GPIO_NUM_0      /* BOOT, active low */
 
 #else
 #define BOARD_MOSAICO        0

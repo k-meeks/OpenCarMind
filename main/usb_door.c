@@ -524,6 +524,11 @@ static void door_task(void *arg)
 
 void usb_door_start(void)
 {
+#if BOARD_HOSYOND_43
+    /* GPIO19/20 are the touch bus and the USB-C port is a CH340 on UART0: the USB Serial/JTAG driver would take the pins */
+    ESP_LOGI(TAG, "no desktop setup over USB on this board: use config.json on the card");
+    return;
+#endif
 #if BOARD_MOSAICO
     if (!mosaico_console_ready()) { ESP_LOGW(TAG, "TinyUSB CDC not up: no desktop setup over USB"); return; }
 #else

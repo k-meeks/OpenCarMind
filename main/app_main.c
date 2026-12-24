@@ -315,7 +315,7 @@ void app_main(void)
 #else
     gpio_deep_sleep_hold_dis();       /* a power-off held the backlight and LED pins low: release them */
     gpio_hold_dis(BOARD_LCD_BL);
-    gpio_hold_dis(BOARD_RGB_LED);
+    if (BOARD_RGB_LED >= 0) gpio_hold_dis(BOARD_RGB_LED);
 #endif
     status_led_init();
     status_led_set(64, 64, 64);

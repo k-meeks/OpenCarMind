@@ -1,5 +1,25 @@
 menu "OBD Logger Configuration"
 
+    choice OCM_S3_BOARD
+        prompt "ESP32-S3 board"
+        depends on IDF_TARGET_ESP32S3
+        default OCM_BOARD_WAVESHARE_147B
+        config OCM_BOARD_WAVESHARE_147B
+            bool "Waveshare ESP32-S3-LCD-1.47B"
+        config OCM_BOARD_HOSYOND_43
+            bool "Hosyond / LCDwiki 4.3 inch 800x480 (ES3C43P)"
+            help
+                Build with sdkconfig.hosyond43, which also sets the console, memory and fonts this board needs.
+    endchoice
+
+    config OCM_BENCH
+        bool "Hosyond 4.3: bench keys on the serial console (page, demo data, screenshot)"
+        depends on OCM_BOARD_HOSYOND_43
+        default n
+        help
+            For development: 1-5 selects a page, d toggles invented car data on the screen, t toggles the theme and
+            s prints a screenshot (tools/h43_shot.py). Demo data is never logged.
+
     menu "LELink / OBD adapter"
         config OBD_BLE_NAME_PREFIXES
             string "Adapter name prefixes used for first-time discovery (comma separated)"
