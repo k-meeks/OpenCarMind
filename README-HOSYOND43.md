@@ -49,6 +49,8 @@ The board always starts disconnected, also after a crash. On the **Car** page:
 2. Park, engine off, ignition on. Touch **Test adapter**, read the notes, touch **Start the test**. It makes about 30 read-only requests in under a minute, then disconnects.
 3. If it passes and no new dash light came on, **Connect** appears. The adapter is remembered for that car.
 
+The battery must read at least 11.8 V. What the last adapter offers over Bluetooth is saved to `obd/adapter.txt` on the card, which helps when one is not recognized.
+
 **Disconnect** drops the Bluetooth link at once. While connected, the board:
 
 - talks to the engine computer only (on CAN), with at most 2 requests a second for the first minute, then 4

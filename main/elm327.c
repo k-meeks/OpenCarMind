@@ -790,7 +790,13 @@ static bool car_setup(char *resp, size_t sz)
         }
     float v = elm_transact("ATRV", resp, sz, CONFIG_OBD_ELM_TIMEOUT_MS) > 0 ? strtof(resp, NULL) : 0;
     ESP_LOGI(TAG, "supply %.1f V", (double)v);
-    if (v < 11.8f) { car_link_fail("Low or unknown battery voltage."); return false; }
+    if (v < 11.8f) {
+        char why[80];
+        if (v > 5) snprintf(why, sizeof why, "Battery %.1f V. At least 11.8 V is needed.", (double)v);
+        else snprintf(why, sizeof why, "The adapter did not report the battery voltage.");
+        car_link_fail(why);
+        return false;
+    }
     char cmd[8], proto = car_link_proto();
     snprintf(cmd, sizeof cmd, "ATSP%c", proto);
     if (elm_transact(cmd, resp, sz, CONFIG_OBD_ELM_TIMEOUT_MS) < 0 || !strstr(resp, "OK")) {

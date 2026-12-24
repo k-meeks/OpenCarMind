@@ -3,6 +3,7 @@
 #include "obd_ble.h"
 #include "elm327.h"
 #include "events.h"
+#include "sdlog.h"
 #include "status.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -192,11 +193,16 @@ int car_link_result(void) { return s_result; }
 
 void car_link_tick(void)
 {
+    const char *rep = obd_ble_adapter_report();
+    if (rep) {
+        ESP_LOGI(TAG, "%s", rep);
+        sdlog_save_text_atomic(SDLOG_DIR "/adapter.txt", rep);
+    }
     if (s_closing) {
         char r[32];
         if (elm_link_is_up()) elm_transact("ATPC", r, sizeof r, 1000);      /* the adapter lets go of the car's network */
         obd_ble_hold(true);
         s_closing = false;
     }
-    if (s_mode == CL_TEST && !s_link_at && now_ms() - s_since > FIND_MS) car_link_fail("No adapter found. Is it plugged in?");
+    if (s_mode == CL_TEST && !s_link_at && now_ms() - s_since > FIND_MS) car_link_fail("No usable adapter found. Is it plugged in?");
 }

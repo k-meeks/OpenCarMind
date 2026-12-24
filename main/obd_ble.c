@@ -594,8 +594,57 @@ static void subscribe(uint16_t conn)
     }
 }
 
+#if CONFIG_OCM_BOARD_HOSYOND_43
+/* What the adapter offers, as text: for the log, and for adapter.txt on the card (obd_ble_adapter_report) */
+EXT_RAM_BSS_ATTR static char s_report[3072];
+static volatile bool s_report_new;
+static int make_report(const struct peer *peer, int status)
+{
+    char u[BLE_UUID_STR_LEN];
+    int services = 0;
+    s_report_new = false;
+    size_t n = snprintf(s_report, sizeof s_report, "adapter: %s\ndiscovery status: %d\n", s_cur_name, status);
+    const struct peer_svc *v;
+    SLIST_FOREACH(v, &peer->svcs, next) {
+        services++;
+        if (n < sizeof s_report) n += snprintf(s_report + n, sizeof s_report - n, "service %s  handles %u-%u\n",
+                                               ble_uuid_to_str(&v->svc.uuid.u, u), v->svc.start_handle, v->svc.end_handle);
+        const struct peer_chr *c;
+        SLIST_FOREACH(c, &v->chrs, next) {
+            uint16_t cccd;
+            if (n < sizeof s_report) n += snprintf(s_report + n, sizeof s_report - n, "  characteristic %s  properties 0x%02x  notify switch %s\n",
+                                                   ble_uuid_to_str(&c->chr.uuid.u, u), c->chr.properties, find_cccd(c, &cccd) ? "yes" : "no");
+        }
+    }
+    s_report_new = true;
+    return services;
+}
+
+const char *obd_ble_adapter_report(void)
+{
+    if (!s_report_new) return NULL;
+    s_report_new = false;
+    return s_report;
+}
+#endif
+
 static void on_disc_complete(const struct peer *peer, int status, void *arg)
 {
+#if CONFIG_OCM_BOARD_HOSYOND_43
+    int services = make_report(peer, status);
+    if (status != 0) {                         /* the link failed while reading: not the adapter's fault, try again */
+        ESP_LOGW(TAG, "reading the adapter's services failed (status %d, %d so far)", status, services);
+        car_link_say("Reading the adapter failed (code %d, %d services). Trying again...", status, services);
+        if (s_conn != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);
+        return;
+    }
+    if (!resolve_handles(peer)) {
+        char note[90];
+        snprintf(note, sizeof note, "This adapter has no data channel we know (%d services). See adapter.txt.", services);
+        car_link_fail(note);
+        return;
+    }
+#endif
     if (status != 0 || !resolve_handles(peer)) {
         ESP_LOGW(TAG, "no serial service (discovery status %d)", status);
         drop_current("no serial service");

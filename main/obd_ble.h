@@ -16,6 +16,7 @@ void      obd_ble_probe(uint32_t ms);
 #if CONFIG_OCM_BOARD_HOSYOND_43
 /* On hold (how this board starts): no scan and no link; an open link is dropped at once. Only car_link.c lifts it. */
 void      obd_ble_hold(bool on);
+const char *obd_ble_adapter_report(void);       /* what the last adapter offers, once per adapter link; else NULL */
 bool      obd_ble_saved(char addr[18]);         /* the saved adapter's address, false when there is none */
 #endif
 /* Erase the saved adapter address and go back to name/service discovery. */

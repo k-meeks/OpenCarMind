@@ -30,7 +30,7 @@ void        car_link_stop(void);                /* Disconnect: drops the Bluetoo
 void        car_link_wait_turn(void);           /* spaces out the requests */
 void        car_link_begin(void);               /* the link is up: gentle pace from now */
 void        car_link_answer(const char *cmd, const char *resp, bool timed_out);    /* may end the connection */
-void        car_link_fail(const char *why);     /* ends it, with the reason on the screen */
+void        car_link_fail(const char *why);     /* ends it, with the reason on the screen (any task) */
 void        car_link_test_passed(void);
 void        car_link_say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void        car_link_text(char *out, size_t n);
