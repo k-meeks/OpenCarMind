@@ -33,7 +33,7 @@ if(ocm_target STREQUAL "esp32s31")
     set(ocm_ml_dir "${CMAKE_CURRENT_LIST_DIR}/../ml/onboard_s31")   # CarMind E.V (ev/) and R.E.V (rev/) re-quantized for the S31
 else()
     if(CONFIG_OCM_BOARD_HOSYOND_43)                                  # 4.3" 800x480 RGB panel with touch
-        set(ocm_board_srcs "hosyond43_display.c" "h43_font_110.c")
+        set(ocm_board_srcs "hosyond43_display.c" "h43_font_110.c" "car_link.c" "car_guard.c")
     else()
         set(ocm_board_srcs "display.c")
     endif()

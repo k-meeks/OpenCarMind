@@ -17,6 +17,8 @@
 #include "driver/i2c_master.h"
 #include "driver/ledc.h"
 #include "esp_attr.h"
+#include "car_link.h"
+#include "os_hooks.h"
 #include "esp_check.h"
 #include "esp_cpu.h"
 #include "esp_system.h"
@@ -69,7 +71,9 @@ static const theme_t *T = &DARK;
 #define F48 &lv_font_montserrat_48
 #define DEG "\xC2\xB0"
 
-#define N_PAGES 5
+#define N_PAGES 6
+#define P_CAR   5
+#define TAB_W   (BOARD_LCD_H_RES / N_PAGES)
 #define BAR_H   40
 #define TAB_H   56
 #define PAGE_H  (BOARD_LCD_V_RES - BAR_H - TAB_H)      /* 384 */
@@ -182,6 +186,8 @@ static lv_obj_t *bar(lv_obj_t *p, int x, int y, int w, int h, int max)
 }
 
 /* ---------------------------------------------------------------- pages */
+static lv_obj_t *c_car[CAR_MAX], *c_head, *c_text, *c_go, *c_go_l, *c_test, *c_test_l;
+static int64_t s_armed;                                /* the test's instructions are up: a second touch starts it */
 static void show_page(int p)
 {
     s_page = s_shown = p;
@@ -311,6 +317,83 @@ static void build_system(lv_obj_t *p)
     s_fw = boxed(p, F16, T->muted, 12, 354, 776, 20, LV_TEXT_ALIGN_LEFT);
 }
 
+/* the Car page: pick the car, test an adapter, connect and disconnect (car_link.h) */
+static void car_cb(lv_event_t *e) { s_armed = 0; car_link_pick((int)(intptr_t)lv_event_get_user_data(e)); lv_timer_ready(s_timer); }
+static void go_cb(lv_event_t *e)
+{
+    s_armed = 0;
+    if (car_link_active()) car_link_stop(); else car_link_start(false);
+    lv_timer_ready(s_timer);
+}
+static void test_cb(lv_event_t *e)
+{
+    int64_t now = esp_timer_get_time() / 1000;
+    if (car_link_active() || car_link_car() < 0) return;
+    if (s_armed && now - s_armed > 700) { s_armed = 0; car_link_start(true); }
+    else if (!s_armed) s_armed = now;
+    lv_timer_ready(s_timer);
+}
+static lv_obj_t *button(lv_obj_t *p, int x, int y, int w, int h, lv_event_cb_t cb, intptr_t arg, lv_obj_t **l, const lv_font_t *f)
+{
+    lv_obj_t *b = card(p, x, y, w, h);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_PRESSED, (void *)arg);
+    *l = label(b, f, T->text, 0, 0, "");
+    lv_obj_center(*l);
+    return b;
+}
+static void build_car(lv_obj_t *p)
+{
+    lv_obj_t *l;
+    int n = car_link_count(), h = n > 3 ? 66 : 112;
+    for (int i = 0; i < CAR_MAX; i++) {
+        c_car[i] = NULL;
+        if (i >= n) continue;
+        c_car[i] = button(p, 12, 12 + i * (h + 8), 290, h, car_cb, i, &l, F20);
+        lv_label_set_text(l, car_link_name(i));
+    }
+    c_head = boxed(p, F28, T->text, 322, 14, 466, 34, LV_TEXT_ALIGN_LEFT);
+    c_text = boxed(p, F20, T->muted, 322, 60, 466, 196, LV_TEXT_ALIGN_LEFT);
+    lv_label_set_long_mode(c_text, LV_LABEL_LONG_WRAP);
+    c_test = button(p, 322, 272, 225, 100, test_cb, 0, &c_test_l, F20);
+    c_go   = button(p, 563, 272, 225, 100, go_cb, 0, &c_go_l, F28);
+}
+static void refresh_car(void)
+{
+    char b[160];
+    int64_t now = esp_timer_get_time() / 1000;
+    cl_mode_t m = car_link_mode();
+    int car = car_link_car(), r = car_link_result();
+    bool ok = car_link_passed();
+    if (s_armed && (now - s_armed > 30000 || m != CL_OFF)) s_armed = 0;
+    for (int i = 0; i < car_link_count(); i++) {
+        if (!c_car[i]) continue;
+        bgcol(c_car[i], i == car ? T->accent : T->tile, 0);
+        col(lv_obj_get_child(c_car[i], 0), i == car ? T->bg : m != CL_OFF ? T->border : T->text);
+    }
+    car_link_text(b, sizeof b);
+    if (car < 0) { txt(c_head, "Pick your car"); txt(c_text, "The board uses that car's own protocol and never searches for one."); }
+    else if (s_armed) {
+        txt(c_head, "Before the test");
+        txt(c_text, "Park, parking brake on.\nEngine OFF, ignition ON.\nNote which dash lights are on.\n\n"
+                    "If a new one appears, touch Disconnect and pull the adapter out.");
+    } else {
+        txt(c_head, "%s", m == CL_TEST ? "Testing, under a minute" : m == CL_ON ? "Connected or connecting" : r > 0 ? "Test passed" :
+                          r < 0 ? "Stopped" : "Not connected");
+        if (m == CL_OFF && !r) txt(c_text, ok ? "This adapter passed its test on this car." : "Test an adapter on this car first. The test only reads.");
+        else txt(c_text, "%s", b);
+    }
+    col(c_head, s_armed || m == CL_TEST ? T->warn : m == CL_ON || r > 0 ? T->ok : r < 0 ? T->bad : T->text);
+    txt(c_test_l, "%s", s_armed ? "Start the test" : "Test adapter");
+    show(c_test, car >= 0 && m == CL_OFF);
+    bgcol(c_test, s_armed ? T->warn : T->tile, 0);
+    col(c_test_l, s_armed ? T->bg : T->text);
+    txt(c_go_l, "%s", m == CL_OFF ? "Connect" : "Disconnect");
+    show(c_go, m != CL_OFF || (ok && !s_armed));
+    bgcol(c_go, m == CL_OFF ? T->ok : T->bad, 0);
+    col(c_go_l, T->bg);
+}
+
 static lv_obj_t *overlay(int y, int h, uint32_t bg, lv_obj_t **lbl, const lv_font_t *f)
 {
     lv_obj_t *o = box(lv_layer_top(), 0, y, BOARD_LCD_H_RES, h, bg);
@@ -321,8 +404,8 @@ static lv_obj_t *overlay(int y, int h, uint32_t bg, lv_obj_t **lbl, const lv_fon
 
 static void build(void)
 {
-    static void (*const pages[N_PAGES])(lv_obj_t *) = {build_drive, build_trip, build_engine, build_faults, build_system};
-    static const char *names[N_PAGES] = {"Drive", "Trip", "Engine", "Faults", "System"};
+    static void (*const pages[N_PAGES])(lv_obj_t *) = {build_drive, build_trip, build_engine, build_faults, build_system, build_car};
+    static const char *names[N_PAGES] = {"Drive", "Trip", "Engine", "Faults", "System", "Car"};
     lv_obj_t *scr = lv_screen_active();
     lv_obj_clean(scr);
     lv_obj_clean(lv_layer_top());
@@ -339,7 +422,7 @@ static void build(void)
     for (int i = 0; i < N_PAGES; i++) {
         w_page[i] = box(scr, 0, BAR_H, BOARD_LCD_H_RES, PAGE_H, T->bg);
         pages[i](w_page[i]);
-        lv_obj_t *t = w_tab[i] = box(scr, i * 160, BOARD_LCD_V_RES - TAB_H, 160, TAB_H, T->tile);
+        lv_obj_t *t = w_tab[i] = box(scr, i * TAB_W, BOARD_LCD_V_RES - TAB_H, i == N_PAGES - 1 ? BOARD_LCD_H_RES - i * TAB_W : TAB_W, TAB_H, T->tile);
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(t, tab_cb, LV_EVENT_PRESSED, (void *)(intptr_t)i);
         lv_obj_center(label(t, F20, T->muted, 0, 0, names[i]));
@@ -395,7 +478,7 @@ static void ble_text(const app_status_t *st)
     case BLE_ST_ELM_INIT:    txt(w_state, "Waiting for the car. Ignition on?  %d s", s); break;
     case BLE_ST_LOGGING:     txt(w_state, "Logging"); break;
     case BLE_ST_LOCKED:      txt(w_state, "Adapter locked: turn off its password in its own app"); break;
-    default:                 txt(w_state, "Starting..."); break;
+    default:                 txt(w_state, "%s", car_link_result() < 0 ? "Stopped. See the Car page" : "Not connected. Use the Car page"); break;
     }
     const obd_values_t *o = &st->obd;
     if (st->ble == BLE_ST_LOGGING && o->status_valid && (o->mil_on || o->dtc_count)) {
@@ -646,7 +729,8 @@ static void refresh_cb(lv_timer_t *t)
     if (s_demo) demo_fill(&st);
 #endif
     const theme_t *w = want_theme(&st);
-    if (w != T) { T = w; build(); }
+    static int cars;                                       /* the car list is read after the screen is up */
+    if (w != T || cars != car_link_count()) { T = w; cars = car_link_count(); build(); }
     if (s_shown != s_page) show_page(s_page);
     units_t un = (units_t)st.units;
     bool live = st.ble == BLE_ST_LOGGING;
@@ -671,6 +755,7 @@ static void refresh_cb(lv_timer_t *t)
     case 1: refresh_trip(&st, un, live); break;
     case 2: refresh_engine(&st, un, live); break;
     case 3: refresh_faults(&st); break;
+    case P_CAR: refresh_car(); break;
     default: refresh_system(&st, un); break;
     }
 
@@ -860,6 +945,8 @@ static void bench_task(void *arg)
         if (n % 100 == 0) {
             uint32_t c = s_refills;
             if (n >= 200 && s_base < 0) { int m = 0; for (int i = 1; i < BINS; i++) if (s_h0[i] > s_h0[m]) m = i; s_base = m * 25; }
+            TaskHandle_t obd = xTaskGetHandle("obd");
+            if (obd) ESP_LOGI(TAG, "obd stack: %u B never used", (unsigned)uxTaskGetStackHighWaterMark(obd));
             ESP_LOGI(TAG, "late: %lu so far, slowest start+copy %lu of %d us", (unsigned long)s_late, (unsigned long)s_max_end, BB_US);
             s_max_end = 0;
             ESP_LOGI(TAG, "refill: %lu, copy avg %lu max %lu us of %d, core %lu", (unsigned long)c, (unsigned long)(c ? s_sum_copy / c : 0),
@@ -870,10 +957,15 @@ static void bench_task(void *arg)
         }
         int c = getchar();
         if (c >= '1' && c < '1' + N_PAGES) s_page = c - '1';
+        else if (c == 'x') abort();                    /* a crash: the board must come back disconnected */
+        else if (c == 'n') car_link_pick((car_link_car() + 1) % car_link_count());
+        else if (c == 'T') car_link_start(true);
+        else if (c == 'C') car_link_start(false);
+        else if (c == 'D') car_link_stop();
         else if (c == 'd') s_demo = !s_demo;
         else if (c == 't') s_force_theme = s_force_theme == 2 ? 1 : 2;
         else if (c == 's') screenshot();
-        else if (c == 'c') { s_core_sel = s_core_sel == 0xC0DE0001 ? 0 : 0xC0DE0001; esp_restart(); }
+        else if (c == 'c') { s_core_sel = s_core_sel == 0xC0DE0001 ? 0 : 0xC0DE0001; OCM_SYS_RESET(SYS_RESET_REBOOT, esp_restart()); }
         else if (c == EOF) clearerr(stdin);
     }
 }

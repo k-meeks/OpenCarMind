@@ -12,6 +12,15 @@ menu "OBD Logger Configuration"
                 Build with sdkconfig.hosyond43, which also sets the console, memory and fonts this board needs.
     endchoice
 
+    config OCM_CARS
+        string "Hosyond 4.3: your cars"
+        depends on OCM_BOARD_HOSYOND_43
+        default "CAN car:6;ISO 9141-2 car:3;J1850 PWM car:1"
+        help
+            Up to five "name:protocol" entries, separated by semicolons, for the Car page. The protocol is the ELM327's
+            number: 1 J1850 PWM (older Ford), 2 J1850 VPW (older GM), 3 ISO 9141-2, 4 and 5 KWP2000, 6 to 9 CAN (6 for
+            nearly every car since 2008). There is no automatic search on this board.
+
     config OCM_BENCH
         bool "Hosyond 4.3: bench keys on the serial console (page, demo data, screenshot)"
         depends on OCM_BOARD_HOSYOND_43

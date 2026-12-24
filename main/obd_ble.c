@@ -33,6 +33,9 @@
 #include "esp_central.h"
 #include "obd_ble.h"
 #include "adapter_match.h"
+#if CONFIG_OCM_BOARD_HOSYOND_43
+#include "car_link.h"
+#endif
 #include "elm327.h"
 #include "status.h"
 #include "events.h"
@@ -401,6 +404,11 @@ static int gap_event(struct ble_gap_event *event, void *arg);
 /* obd_ble_set_paused() stops the scan loop (an existing link is kept); obd_ble_probe() opens one short scan window
    while paused. Nothing in the logger pauses the receiver by default; the hooks stay for experiments. */
 static volatile bool s_paused;
+#if CONFIG_OCM_BOARD_HOSYOND_43
+static volatile bool s_hold = true;        /* car_link.h: no Bluetooth link to an adapter before the user's tap */
+#else
+#define s_hold false
+#endif
 #if BOARD_MOSAICO && CONFIG_OCM_IDS
 static bool s_scan_wl;                  /* host task: the running scan uses the accept list (the guard blocks) */
 #endif
@@ -408,7 +416,7 @@ static bool s_scan_wl;                  /* host task: the running scan uses the 
 static void start_scan(void)
 {
     s_best_valid = false;
-    if (s_paused) { STATUS_LOCK(); g_status.ble = BLE_ST_IDLE; STATUS_UNLOCK(); return; }
+    if (s_paused || s_hold) { STATUS_LOCK(); g_status.ble = BLE_ST_IDLE; STATUS_UNLOCK(); return; }
     struct ble_gap_disc_params p = {0};
     p.filter_duplicates = 0;   /* keep reporting so a weak adapter is retried once it gets closer */
     p.passive = 0;          /* active: ask for scan responses so we see names */
@@ -482,6 +490,9 @@ static bool is_candidate(const struct ble_gap_disc_desc *d, const struct ble_hs_
     bool exploring = esp_timer_get_time() < s_explore_until;
     if (s_have_saved && !exploring) return ble_addr_cmp(&d->addr, &s_saved_addr) == 0;
     if (is_rejected(&d->addr)) return false;
+#if CONFIG_OCM_BOARD_HOSYOND_43
+    if (car_link_mode() != CL_TEST) return false;          /* a new adapter is only taken by the test */
+#endif
 
     if (f->name && f->name_len &&
         (adapter_name_matches((const char *)f->name, f->name_len, CONFIG_OBD_BLE_NAME_PREFIXES) ||
@@ -679,6 +690,9 @@ static int gap_event(struct ble_gap_event *event, void *arg)
                                                                                           : BLE_SM_IO_CAP_NO_IO;
 #if CONFIG_OBD_BLE_PAIR_CONFIRM && BOARD_MOSAICO
         guard_link_up();
+#endif
+#if CONFIG_OCM_BOARD_HOSYOND_43
+        if (s_hold) { ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM); return 0; }   /* Disconnect was faster */
 #endif
         ESP_LOGI(TAG, "connected handle=%d", s_conn);
         STATUS_LOCK(); g_status.ble = BLE_ST_DISCOVERING; STATUS_UNLOCK();
@@ -1262,9 +1276,33 @@ void obd_ble_set_paused(bool paused)
     }
 }
 
+#if CONFIG_OCM_BOARD_HOSYOND_43
+void obd_ble_hold(bool on)
+{
+    s_hold = on;
+    if (on) {
+        if (ble_gap_disc_active()) ble_gap_disc_cancel();
+        if (ble_gap_conn_active()) ble_gap_conn_cancel();
+        if (s_conn != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);
+        STATUS_LOCK(); if (g_status.ble == BLE_ST_SCANNING) g_status.ble = BLE_ST_IDLE; STATUS_UNLOCK();
+    } else {
+        portENTER_CRITICAL(&s_reject_mux);
+        memset(s_reject, 0, sizeof s_reject);              /* the user asked: every adapter gets a fresh chance */
+        portEXIT_CRITICAL(&s_reject_mux);
+        if (s_conn == BLE_HS_CONN_HANDLE_NONE && !ble_gap_conn_active()) start_scan();
+    }
+}
+
+bool obd_ble_saved(char addr[18])
+{
+    if (s_have_saved) snprintf(addr, 18, "%s", addr_str(s_saved_addr.val));
+    return s_have_saved;
+}
+#endif
+
 void obd_ble_probe(uint32_t ms)
 {
-    if (!s_paused || s_conn != BLE_HS_CONN_HANDLE_NONE || ble_gap_conn_active() || ble_gap_disc_active()) return;
+    if (s_hold || !s_paused || s_conn != BLE_HS_CONN_HANDLE_NONE || ble_gap_conn_active() || ble_gap_disc_active()) return;
     struct ble_gap_disc_params p = {0};
     p.passive = 0;
     p.itvl = 0x60;

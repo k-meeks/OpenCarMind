@@ -2,7 +2,9 @@
 
 This branch (`hosyond-4.3`) runs [OpenCarMind](README.md) on the Hosyond / LCDwiki ES3C43P, a cheap ESP32-S3 board with a 4.3" 800x480 touch screen. It adds a dashboard made for that screen. The other boards keep their own builds.
 
-**Status:** the screen, touch, SD card, Bluetooth scan and on-board AI run on the bench. It has not been tried with an OBD adapter or a car yet.
+**Status:** the screen, touch, SD card, Bluetooth scan and on-board AI run on the bench.
+
+> **Warning: experimental in a car.** In the first car test, the car showed power steering and brake warnings about half a minute after an earlier version began polling through a cheap ELM327 clone with the engine running. They cleared once the adapter was out and the car restarted. The cause is not known. The connection rules below were added afterwards and have not been tried in a car. Test parked only, and pull the adapter out if a new warning light appears.
 
 ## What you need
 
@@ -29,6 +31,30 @@ idf.py -B build_hosyond43 -p /dev/ttyUSB0 flash monitor
 
 To go back: `esptool -p /dev/ttyUSB0 write-flash 0 factory-16MB.bin`
 
+## Your cars
+
+The board uses one fixed protocol per car and never searches. List your cars in `sdkconfig.hosyond43.local` (git ignores it) and add that file to the end of `SDKCONFIG_DEFAULTS` when you build:
+
+```
+CONFIG_OCM_CARS="My CAN car:6;My old Ford:1"
+```
+
+The number is the ELM327 protocol: 1 J1850 PWM (older Ford), 2 J1850 VPW (older GM), 3 ISO 9141-2, 4 or 5 KWP2000, 6 to 9 CAN (6 for nearly every car since 2008). Delete `build_hosyond43/sdkconfig` after a change.
+
+## Connect to a car
+
+The board always starts disconnected, also after a crash. On the **Car** page:
+
+1. Pick your car.
+2. Park, engine off, ignition on. Touch **Test adapter**, read the notes, touch **Start the test**. It makes about 30 read-only requests in under a minute, then disconnects.
+3. If it passes and no new dash light came on, **Connect** appears. The adapter is remembered for that car.
+
+**Disconnect** drops the Bluetooth link at once. While connected, the board:
+
+- talks to the engine computer only (on CAN), with at most 2 requests a second for the first minute, then 4
+- stops at the first network error, or after two wrong or missing answers in a row, and waits for your touch
+- stops when the ignition goes off, so touch Connect for each drive
+
 ## Use
 
 | Tab | Shows |
@@ -38,6 +64,7 @@ To go back: `esptool -p /dev/ttyUSB0 write-flash 0 factory-16MB.bin`
 | Engine | twelve engine readings, your custom PIDs, recent events |
 | Faults | trouble codes, worst first, with a likely cause |
 | System | CPU, memory, jobs and what the AI model sees |
+| Car | pick the car, test an adapter, connect, disconnect |
 
 BOOT button: tap for the next page, hold 2 seconds to power off, hold 8 seconds to forget the adapter.
 
@@ -51,7 +78,7 @@ Other settings are in [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 
 ## Not there yet
 
-- **Several cars.** Fuel learning, tank size and calibration are kept for one car, so moving the board between cars mixes them. Per-car profiles are planned.
+- **Separate data per car.** Fuel learning, tank size and calibration are kept for one car, so moving the board between cars mixes them. Per-car profiles are planned.
 - **Desktop app.** It cannot talk to this board, because the USB port is a CH340 serial converter.
 - **Status LED.** The board has none.
 
@@ -93,10 +120,12 @@ Add `CONFIG_OCM_BENCH=y` to a copy of `sdkconfig.hosyond43` and build with that.
 
 | Key | Does |
 |---|---|
-| `1` to `5` | selects a page |
+| `1` to `6` | selects a page |
 | `d` | toggles invented car data on the screen (never logged) |
 | `t` | toggles the theme |
 | `s` | sends a screenshot, for `tools/h43_shot.py` |
+| `n`, `T`, `C`, `D` | next car, start the test, connect, disconnect (`T` and `C` talk to a real car) |
+| `x` | crashes on purpose |
 | `c` | restarts with the display on the other core, for comparison |
 
 ```sh

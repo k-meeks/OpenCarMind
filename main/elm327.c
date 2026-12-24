@@ -27,6 +27,11 @@
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "ecu_select.h"
+#if CONFIG_OCM_BOARD_HOSYOND_43
+#include "car_guard.h"
+#include "car_link.h"
+#include "obd_ble.h"
+#endif
 #if BOARD_MOSAICO
 #include "ids_svc.h"                   /* the network guard's link head: the round-trip hook (a counter, no more) */
 #endif
@@ -60,8 +65,12 @@ static bool s_pattern_loaded;
 /* ESP-Mosaico field fix (2.1.1): the helpers that run once per connection keep their buffers off the obd task's stack
    while it polls. Inlined into obd_task they made its frame 5,104 B of the 8,192 B stack, and the first row of a boot then
    called pattern_model_from_json (4,016 B more): the stack overflow in the field core dump. tools/stack_check.py checks it. */
+#if CONFIG_OCM_BOARD_HOSYOND_43
+#define OBD_STACK 12288     /* 8192 overflowed in the setup of the first car (elm_initialise alone has a 4,080 B frame) */
+#else
 #define OBD_STACK 8192
-#if BOARD_MOSAICO
+#endif
+#if BOARD_MOSAICO || CONFIG_OCM_BOARD_HOSYOND_43
 #define OBD_COLD __attribute__((noinline, cold))
 #else
 #define OBD_COLD
@@ -70,13 +79,21 @@ static bool s_pattern_loaded;
 OBD_COLD static void pattern_load(void);
 OBD_COLD static void pattern_save(void);
 OBD_COLD static void read_supported(void);
+#if !CONFIG_OCM_BOARD_HOSYOND_43
 OBD_COLD static void probe_resp_count(const char *protocol);
+#endif
 OBD_COLD static void poll_dtcs(void);
+#if !CONFIG_OCM_BOARD_HOSYOND_43
 OBD_COLD static bool try_protocols(char *resp, size_t sz);
+#endif
+#if !CONFIG_OCM_BOARD_HOSYOND_43
 OBD_COLD static void pick_engine_ecu(void);
 OBD_COLD static bool elm_initialise(void);
+#endif
 OBD_COLD static void end_drive(sched_job_t poll_job);
+#if !CONFIG_OCM_BOARD_HOSYOND_43
 OBD_COLD static void run_explore(void);
+#endif
 
 static void pattern_load(void)
 {
@@ -138,9 +155,11 @@ static char         s_poll_header[12];      /* the main poll's header: the engin
 
 /* ------------------------------------------------------------------ connection search state */
 static volatile bool     s_explore_req, s_exploring;
+#if !CONFIG_OCM_BOARD_HOSYOND_43
 static char              s_explore_hdr[12];   /* engine address found by the last search, "" = none */
 static char              s_explore_proto;     /* protocol digit that answered when auto search did not, 0 = auto */
 EXT_RAM_BSS_ATTR static char s_explore_json[256];
+#endif
 static volatile uint32_t s_link_epoch;
 static volatile int64_t  s_link_up_ms;
 
@@ -152,6 +171,7 @@ static void show_prompt(const char *text, uint32_t ms)
     STATUS_UNLOCK();
 }
 
+#if !CONFIG_OCM_BOARD_HOSYOND_43
 /* JSON-safe copy of an adapter reply: printable ASCII only, quotes and backslashes dropped */
 static void json_clean(char *dst, size_t n, const char *src)
 {
@@ -160,6 +180,7 @@ static void json_clean(char *dst, size_t n, const char *src)
         if (*src >= 0x20 && *src < 0x7F && *src != '"' && *src != '\\') dst[k++] = *src;
     dst[k] = 0;
 }
+#endif
 
 /* ------------------------------------------------------------------ transport glue */
 void elm_rx_bytes(const uint8_t *data, size_t len)
@@ -179,6 +200,13 @@ void elm_link_changed(bool up)
 int elm_transact(const char *cmd, char *resp, size_t resp_sz, uint32_t timeout_ms)
 {
     if (!s_link_up) return -2;
+#if CONFIG_OCM_BOARD_HOSYOND_43
+    bool to_car = isxdigit((unsigned char)cmd[0]) && strncmp(cmd, "AT", 2) != 0;     /* everything else stays in the adapter */
+    if (to_car) {
+        car_link_wait_turn();
+        if (!car_link_active()) return -2;
+    }
+#endif
     /* bounded: one transaction holds the lock for at most timeout_ms, so waiting longer than that means it is stuck */
     if (xSemaphoreTake(s_txn_lock, pdMS_TO_TICKS(timeout_ms + 1000)) != pdTRUE) {
         ESP_LOGW(TAG, "ELM busy, '%s' skipped", cmd);
@@ -199,6 +227,9 @@ int elm_transact(const char *cmd, char *resp, size_t resp_sz, uint32_t timeout_m
     while (!got_prompt) {
         int64_t left = deadline - esp_timer_get_time();
         if (left <= 0 || !s_link_up) break;
+#if CONFIG_OCM_BOARD_HOSYOND_43
+        if (left > 200000) left = 200000;      /* wake up often enough to see a Disconnect */
+#endif
         uint8_t chunk[64];
         size_t r = xStreamBufferReceive(s_rx, chunk, sizeof chunk, pdMS_TO_TICKS(left / 1000 + 1));
         for (size_t i = 0; i < r; i++) {
@@ -211,6 +242,12 @@ int elm_transact(const char *cmd, char *resp, size_t resp_sz, uint32_t timeout_m
     resp[used] = 0;
     xSemaphoreGive(s_txn_lock);
     sched_kick();             /* a bounded step finished: the poll cycle is slow at worst, not hung */
+#if CONFIG_OCM_BOARD_HOSYOND_43
+    if (to_car) {
+        if (s_link_up) car_link_answer(cmd, resp, !got_prompt);
+        if (!car_link_active()) return -2;
+    }
+#endif
 
     if (!got_prompt) {
         ESP_LOGW(TAG, "timeout on '%s' (got '%s')", cmd, resp);
@@ -376,6 +413,7 @@ static bool poll_pid(uint8_t pid)
 /* Coolant, STFT and LTFT are model inputs; they join the fast tier when requests are cheap */
 static bool pid_is_model_channel(uint8_t pid) { return pid == 0x05 || pid == 0x06 || pid == 0x07; }
 
+#if !CONFIG_OCM_BOARD_HOSYOND_43       /* no protocol search and no broadcast setup on this board: car_setup() */
 static void probe_resp_count(const char *protocol)
 {
     s_resp_count = false;
@@ -386,6 +424,7 @@ static void probe_resp_count(const char *protocol)
     if (query_pid(0x0C, b, sizeof b, NULL, 0) < 2) s_resp_count = false;
     ESP_LOGI(TAG, "response-count requests %s", s_resp_count ? "on" : "off");
 }
+#endif
 
 static bool pid_in_table(uint8_t pid)
 {
@@ -496,6 +535,7 @@ static void poll_dtcs(void)
 }
 
 /* ------------------------------------------------------------------ init sequence */
+#if !CONFIG_OCM_BOARD_HOSYOND_43       /* no protocol search and no broadcast setup on this board: car_setup() */
 /* Tries each OBD-II protocol explicitly after ATSP0 failed, in python-OBD's order (CAN first). ATTP keeps the
    auto-search fallback; clones that do not know ATTP get ATSP. Restores ATSP0 when none answers. */
 static bool try_protocols(char *resp, size_t sz)
@@ -733,6 +773,137 @@ static bool elm_initialise(void)
     return true;
 }
 
+#endif
+#if CONFIG_OCM_BOARD_HOSYOND_43
+/* ------------------------------------------------------------------ this board's own, careful setup (car_link.h) */
+/* The picked car's protocol, no search; on CAN the engine's computer only, so one computer answers and no other is asked. */
+static bool car_setup(char *resp, size_t sz)
+{
+    static const char *cmds[] = {"ATE0", "ATL0", "ATS0", "ATH0", "ATAT1"};
+    s_cur_header[0] = s_default_header[0] = s_poll_header[0] = 0;
+    s_resp_count = false;
+    STATUS_LOCK(); g_status.ble = BLE_ST_ELM_INIT; STATUS_UNLOCK();
+    for (size_t i = 0; i < sizeof cmds / sizeof *cmds; i++)
+        if (elm_transact(cmds[i], resp, sz, CONFIG_OBD_ELM_TIMEOUT_MS) < 0 || (i && !strstr(resp, "OK"))) {
+            car_link_fail("This is not a working ELM327 adapter.");
+            return false;
+        }
+    float v = elm_transact("ATRV", resp, sz, CONFIG_OBD_ELM_TIMEOUT_MS) > 0 ? strtof(resp, NULL) : 0;
+    ESP_LOGI(TAG, "supply %.1f V", (double)v);
+    if (v < 11.8f) { car_link_fail("Low or unknown battery voltage."); return false; }
+    char cmd[8], proto = car_link_proto();
+    snprintf(cmd, sizeof cmd, "ATSP%c", proto);
+    if (elm_transact(cmd, resp, sz, CONFIG_OBD_ELM_TIMEOUT_MS) < 0 || !strstr(resp, "OK")) {
+        car_link_fail("The adapter refused this car's protocol.");
+        return false;
+    }
+    const char *hdr = proto == '6' || proto == '8' ? "7E0" : proto == '7' || proto == '9' ? "18DA10F1" : "";
+    if (hdr[0]) {
+        char sh[16];
+        snprintf(sh, sizeof sh, "ATSH%s", hdr);
+        if (elm_transact(sh, resp, sz, CONFIG_OBD_ELM_TIMEOUT_MS) < 0 || !strstr(resp, "OK")) {
+            car_link_fail("The adapter refused the engine's address.");
+            return false;
+        }
+        snprintf(s_cur_header, sizeof s_cur_header, "%s", hdr);
+        snprintf(s_default_header, sizeof s_default_header, "%s", hdr);
+        snprintf(s_poll_header, sizeof s_poll_header, "%s", hdr);
+    }
+    /* the first request: older cars need several seconds to wake their diagnostic line */
+    if (elm_transact("0100", resp, sz, 10000) <= 0 || !strstr(resp, "4100")) {
+        car_link_fail("The car did not answer. Ignition on? Right car picked?");
+        return false;
+    }
+    return true;
+}
+
+/* Two bytes of a mode 01 answer, or -1; anything wrong was already counted by car_link_answer() */
+static int car_value(const char *cmd, const char *prefix, int bytes)
+{
+    char resp[128];
+    uint8_t b[4];
+    if (elm_transact(cmd, resp, sizeof resp, CONFIG_OBD_ELM_TIMEOUT_MS) <= 0 || resp_is_error(resp) ||
+        bytes_after_prefix(resp, prefix, b, bytes, NULL, 0) < bytes) return -1;
+    return bytes == 2 ? b[0] << 8 | b[1] : b[0];
+}
+
+/* The Car page's test, engine off: about 30 requests, 0.5 s or more apart, read only. */
+OBD_COLD static void car_test(void)
+{
+    char resp[256], vin[18] = "", first[18] = "", name[24];
+    STATUS_LOCK(); snprintf(name, sizeof name, "%.23s", g_status.adapter_name); STATUS_UNLOCK();
+    car_link_say("Adapter found: %s", name);
+    if (!car_setup(resp, sizeof resp)) return;
+    int rpm = car_value("010C", "410C", 2);
+    if (rpm < 0) { car_link_fail("No engine speed from the car."); return; }
+    if (rpm > 0) { car_link_fail("The engine is running. Test with the engine off."); return; }
+    bool can = s_default_header[0];
+    for (int i = 0; i < 5 && car_link_active(); i++) {
+        car_link_say("Checking the answers  %d of 5", i + 1);
+        if (elm_transact(can ? "0902" : "0100", resp, sizeof resp, 6000) <= 0) { car_link_fail("An answer was missing."); return; }
+        if (!can) continue;
+        if (!cg_vin(resp, vin)) { car_link_fail("The VIN came back damaged."); return; }
+        if (i && strcmp(vin, first)) { car_link_fail("The VIN changed between reads."); return; }
+        memcpy(first, vin, sizeof first);
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+    for (int i = 0; i < 10 && car_link_active(); i++) {
+        rpm = car_value("010C", "410C", 2);
+        vTaskDelay(pdMS_TO_TICKS(500));
+        int t = car_value("0105", "4105", 1);
+        vTaskDelay(pdMS_TO_TICKS(500));
+        if (rpm < 0 || t < 0) { car_link_fail("A reading was missing."); return; }
+        if (rpm > 0) { car_link_fail("The engine is running. Test with the engine off."); return; }
+        car_link_say("Reading  %d of 10   coolant %d C", i + 1, t - 40);
+    }
+    if (!car_link_active() || !s_link_up) return;
+    obd_ble_adapter_confirmed();                      /* saves it */
+    car_link_test_passed();
+    car_link_say("Test passed%s%s. Any new dash light? Then don't connect.", vin[0] ? ", VIN ends " : "", vin[0] ? vin + 13 : "");
+    sys_event(EV_INFO, "Adapter test passed");
+}
+
+/* Connect: the same setup, then what elm_initialise() does before a drive. */
+OBD_COLD static bool car_initialise(void)
+{
+    char resp[256], vin[18] = "", proto[8];
+    car_link_say("Adapter linked. Asking the car...");
+    if (!car_setup(resp, sizeof resp)) return false;
+    if (s_default_header[0] && elm_transact("0902", resp, sizeof resp, 6000) > 0 && !resp_is_error(resp) && !cg_vin(resp, vin)) {
+        car_link_fail("The VIN came back damaged.");
+        return false;
+    }
+    if (!car_link_active()) return false;
+    char name[sizeof g_status.adapter_name], addr[sizeof g_status.adapter_addr];
+    snprintf(proto, sizeof proto, "%c", car_link_proto());
+    STATUS_LOCK();
+    memcpy(name, g_status.adapter_name, sizeof name);
+    memcpy(addr, g_status.adapter_addr, sizeof addr);
+    snprintf(g_status.obd.vin, sizeof g_status.obd.vin, "%s", vin);
+    snprintf(g_status.obd.protocol, sizeof g_status.obd.protocol, "%s", proto);
+    STATUS_UNLOCK();
+    sdlog_begin_drive();
+    sdlog_meta_set_adapter(name, addr, "", "");
+    sdlog_meta_set_vehicle(vin, proto);
+    read_supported();
+    fault_engine_reset();
+    s_custom_n = custom_pids_load(SDLOG_DIR "/custom_pids.csv", s_custom, CUSTOM_PID_MAX);
+    STATUS_LOCK();
+    g_status.obd.custom_count = s_custom_n;
+    g_status.obd.custom_valid = 0;
+    for (size_t i = 0; i < s_custom_n; i++) {
+        snprintf(g_status.obd.custom_name[i], sizeof g_status.obd.custom_name[i], "%s", s_custom[i].name);
+        snprintf(g_status.obd.custom_unit[i], sizeof g_status.obd.custom_unit[i], "%s", s_custom[i].unit);
+    }
+    STATUS_UNLOCK();
+    for (size_t i = 0; i < s_custom_n; i++)
+        sdlog_meta_set_custom(i, s_custom[i].cmd, s_custom[i].name, s_custom[i].unit, s_custom[i].formula, s_custom[i].header);
+    if (!car_link_active() || !s_link_up) return false;
+    car_link_say("Connected: %s", car_link_name(car_link_car()));
+    return true;
+}
+#endif
+
 /* ------------------------------------------------------------------ main task */
 /* The drive is over (ignition off, link lost or the user is powering off): save and close the session, stop the jobs that
    expect rows, and leave the logging state so the power line, the USB door and the upload see a parked car. */
@@ -746,7 +917,7 @@ static void end_drive(sched_job_t poll_job)
     if (g_status.ble == BLE_ST_LOGGING) g_status.ble = BLE_ST_ELM_INIT;
     memset(g_status.obd.valid, 0, sizeof g_status.obd.valid);
     STATUS_UNLOCK();
-#if BOARD_MOSAICO
+#if BOARD_MOSAICO || CONFIG_OCM_BOARD_HOSYOND_43
     /* the field core dump was a stack overflow in this task: every drive reports how much of its stack was never used */
     unsigned free_b = (unsigned)uxTaskGetStackHighWaterMark(NULL);
     ESP_LOGI(TAG, "obd stack: %u B of %u B never used this boot", free_b, OBD_STACK);
@@ -787,6 +958,7 @@ void elm_resume(void)
     if (s_link_up) xEventGroupSetBits(s_ev, LINK_UP_BIT);
 }
 
+#if !CONFIG_OCM_BOARD_HOSYOND_43       /* no protocol search and no broadcast setup on this board: car_setup() */
 /* The connection search (elm_explore): bounded, read-only, about a minute at most. Every step is an ELM transaction with
    its own timeout and the watchdog is fed after each, so a silent car ends the search instead of hanging it. */
 static void run_explore(void)
@@ -895,10 +1067,24 @@ static void run_explore(void)
     sched_set_expected(job, false);
     s_exploring = false;
 }
+#endif
 
 static void obd_task(void *arg)
 {
     for (;;) {
+#if CONFIG_OCM_BOARD_HOSYOND_43
+        car_link_tick();
+        if (!(xEventGroupWaitBits(s_ev, LINK_UP_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(250)) & LINK_UP_BIT)) continue;
+        vTaskDelay(pdMS_TO_TICKS(300));
+        if (s_halt || !s_link_up || !car_link_active()) continue;
+        car_link_begin();
+        if (car_link_mode() == CL_TEST) {
+            car_test();
+            if (car_link_active()) car_link_fail("The Bluetooth link dropped.");
+            continue;
+        }
+        if (!car_link_active() || !car_initialise()) continue;    /* a lost link is searched again, a failure waits for a tap */
+#else
         xEventGroupWaitBits(s_ev, LINK_UP_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
         vTaskDelay(pdMS_TO_TICKS(300));
         if (s_halt) continue;                                     /* stopped for power-off: wait for elm_resume() */
@@ -911,6 +1097,7 @@ static void obd_task(void *arg)
             }
             continue;
         }
+#endif
 
         s_in_drive = true;                                /* from here the model must not change (usb_door refuses MODEL SET) */
         /* Build the polling lists from what the ECU supports. */
@@ -964,7 +1151,11 @@ static void obd_task(void *arg)
         char resp[64];
         s_in_drive = true;
 
+#if CONFIG_OCM_BOARD_HOSYOND_43
+        while (s_link_up && !s_halt && car_link_active()) {
+#else
         while (s_link_up && !s_halt && !s_explore_req) {
+#endif
             sched_begin(poll_job);
             if (strcmp(s_cur_header, s_poll_header) != 0) set_header(s_poll_header);   /* the DTC read below goes to every computer */
             bool any_ok = false;
@@ -1102,6 +1293,10 @@ static void obd_task(void *arg)
         }
         end_drive(poll_job);                                       /* everything logged so far is on the card, files closed */
         s_in_drive = false;
+#if CONFIG_OCM_BOARD_HOSYOND_43
+        if (s_link_up && !s_halt) car_link_fail("The car stopped answering. Ignition off?");   /* no retry by itself */
+        continue;
+#endif
         if (s_link_up && !s_halt) {
             vTaskDelay(pdMS_TO_TICKS(s_explore_req ? 10 : 5000));  /* engine off: retry calmly until the ECU answers again */
             if (s_link_up && !s_halt) xEventGroupSetBits(s_ev, LINK_UP_BIT);
@@ -1125,6 +1320,9 @@ void elm_explore_auto(void) { explore(false); }
 #else
 void elm_explore(void)
 {
+#if CONFIG_OCM_BOARD_HOSYOND_43
+    return;                                           /* this board never searches protocols: the Car page connects */
+#endif
     if (s_exploring) return;
     if (!s_link_up) { obd_ble_explore(); show_prompt("Searching for an OBD adapter...", 15000); return; }
     s_explore_req = true;
@@ -1132,7 +1330,11 @@ void elm_explore(void)
 }
 #endif
 
+#if CONFIG_OCM_BOARD_HOSYOND_43
+bool elm_exploring(void) { return true; }             /* keeps the BOOT button's task from starting or offering a search */
+#else
 bool elm_exploring(void) { return s_exploring || s_explore_req; }
+#endif
 bool elm_link_is_up(void) { return s_link_up; }
 int64_t elm_link_up_ms(void) { return s_link_up ? s_link_up_ms : -1; }
 uint32_t elm_link_epoch(void) { return s_link_epoch; }
@@ -1144,6 +1346,9 @@ void elm_link_summary(char *out, size_t n)
 
 void elm_init(void)
 {
+#if CONFIG_OCM_BOARD_HOSYOND_43
+    car_link_init();
+#endif
     s_rx = xStreamBufferCreate(2048, 1);
     s_ev = xEventGroupCreate();
     s_txn_lock = xSemaphoreCreateMutex();

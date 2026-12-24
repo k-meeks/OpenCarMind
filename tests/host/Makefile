@@ -5,6 +5,13 @@ SRCS = test_main.c ../../main/custom_pids.c ../../main/fault_engine.c ../../main
 run: carmind_tests
 	./carmind_tests
 
+# when a connection to the car must end (main/car_guard.c, Hosyond 4.3)
+car: car_tests
+	./car_tests
+
+car_tests: test_car_guard.c ../../main/car_guard.c ../../main/car_guard.h
+	$(CC) $(CFLAGS) -o $@ test_car_guard.c ../../main/car_guard.c
+
 # flash FAT: which FAT copy wins after a reset tore a write (main/fat_mirror.c)
 fat: fat_tests
 	./fat_tests
